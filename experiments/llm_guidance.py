@@ -293,12 +293,12 @@ def parse_scores(text: str, names: Optional[Sequence[str]] = None) -> Tuple[Dict
             pairs[i] = float(v)
     return pairs, "pairs"
 
-
+#makes the feature_00, ...
 def neutral_names(n: int) -> List[str]:
     width = len(str(max(n - 1, 0)))
     return [f"feature_{i:0{width}d}" for i in range(n)]
 
-
+# for scrambled prior
 def _feature_lines(ctx: GuidanceContext, scrambled: bool,
                    indices: Sequence[int]) -> List[str]:
     names = neutral_names(ctx.n_features) if scrambled else ctx.feature_names
@@ -402,7 +402,10 @@ class LLMFeaturePrior:
                         "max_tokens": max_tokens_for(self.model, self.max_tokens)}
                 response = self.log.call(body)
                 text = content_of(response)
-                names = None if self.scrambled else ctx.feature_names
+                # The names the prompt showed, so a reply keyed by them
+                # ("feature_03") reads like one keyed by index. Scrambled
+                # and blind prompts show neutral_names (blind: by position).
+                names = neutral_names(ctx.n_features) if self.scrambled else ctx.feature_names
                 parsed, how = parse_scores(text, names)
                 for i, x in parsed.items():
                     if i in idx:
