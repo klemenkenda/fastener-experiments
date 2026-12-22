@@ -189,6 +189,33 @@ def test_prior_retries_once_for_missing_features(tmp_path):
     assert "0: name0" not in t.calls[1]["messages"][1]["content"]   # only the missing ones
 
 
+class TokenTransport(FakeTransport):
+    """Keys its scores by the name each line shows ("feature_3") instead of
+    the index, as Gemma 3 27B and DeepSeek V4 Flash did for 9 committed
+    scrambled and blind priors."""
+
+    def __call__(self, url, headers, body, timeout):
+        self.calls.append(body)
+        user = body["messages"][-1]["content"]
+        shown = [l.split(":", 1) for l in user.splitlines() if l[:1].isdigit()]
+        scores = {name.strip(): (1.0 if int(i) < self.n_good else 0.1) for i, name in shown}
+        return {"model": body["model"], "choices": [{"message": {"content": json.dumps(
+            {"scores": scores})}}]}
+
+
+@pytest.mark.parametrize("variant", [{"scrambled": True}, {"blind": True}])
+def test_prior_reads_replies_keyed_by_the_shown_token(tmp_path, variant):
+    t = TokenTransport(n_good=2)
+    log = lg.CallLog(tmp_path / "c.jsonl", "record", lg.OpenRouterClient("k", transport=t))
+    p = lg.LLMFeaturePrior(log, "m", **variant)
+    s = p(ctx())
+    assert '"feature_0"' in p.record["calls"][0]["reply"]
+    assert len(t.calls) == 1 and p.record["missing"] == []
+    # Positions 0 and 1 rated highest: columns 0 and 1, or perm[0] and perm[1] when blind.
+    top = p.record["permutation"][:2] if variant.get("blind") else [0, 1]
+    assert sorted(np.flatnonzero(s == 1.0)) == sorted(top)
+
+
 def test_proposer_survives_errors_and_its_cap(tmp_path):
     def broken(url, headers, body, timeout):
         raise RuntimeError("network down")
